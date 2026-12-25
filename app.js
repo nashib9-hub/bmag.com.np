@@ -1,14 +1,5 @@
 /* ==========================================================================
-   1. CODER-CONFIGURED ACCOUNT CREDENTIALS (NO SIGN-UP OPTION)
-   ========================================================================== */
-const AUTHORIZED_ACCOUNTS = [
-  { userId: 'admin', password: 'agro1176', displayName: 'Agro Admin' },
-  { userId: 'dijan', password: 'president1176', displayName: 'Dijan Rana (President)' },
-  { userId: 'surendra', password: 'secretary1176', displayName: 'Er. Surendra Thapa' }
-];
-
-/* ==========================================================================
-   2. DEFAULT SITE DATA & RENDER API INTEGRATION
+   1. DEFAULT SITE DATA & RENDER API INTEGRATION (NO CREDENTIALS IN CODE)
    ========================================================================== */
 const DEFAULT_SITE_DATA = {
   stats: [
@@ -217,21 +208,108 @@ const DEFAULT_SITE_DATA = {
 };
 
 const API_BASE_URL = 'https://bmagbackend.onrender.com';
-const SESSION_KEY = 'bhimbadh_agro_logged_user';
+const SESSION_KEY = 'bhimbadh_agro_session';
 
 let siteData = JSON.parse(JSON.stringify(DEFAULT_SITE_DATA));
-let currentUser = null;
+let authSession = null;
 let currentLang = 'en';
 
 try {
-  const rawUser = sessionStorage.getItem(SESSION_KEY);
-  const parsedUser = rawUser ? JSON.parse(rawUser) : null;
-  if (parsedUser && parsedUser.userId && parsedUser.displayName) {
-    currentUser = parsedUser;
+  const rawSession = sessionStorage.getItem(SESSION_KEY);
+  const parsed = rawSession ? JSON.parse(rawSession) : null;
+  if (parsed && parsed.token && parsed.user && parsed.user.userId) {
+    authSession = parsed;
   }
   currentLang = localStorage.getItem('preferredLang') || 'en';
 } catch (e) {
-  currentUser = null;
+  authSession = null;
+}
+
+function getAuthHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (authSession && authSession.token) {
+    headers.Authorization = `Bearer ${authSession.token}`;
+  }
+  return headers;
+}
+
+function isAdminLoggedIn() {
+  return Boolean(authSession && authSession.token && ['admin', 'super_admin'].includes(authSession.user?.role));
+}
+
+function isSuperAdmin() {
+  return Boolean(authSession && authSession.token && authSession.user?.role === 'super_admin');
+}
+
+function setOverlayVisible(elementId, visible) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  el.classList.toggle('is-hidden', !visible);
+  el.style.display = visible ? 'flex' : 'none';
+}
+
+function showAuthAlert(message, isError = true) {
+  const box = document.getElementById('authAlertMsg');
+  const textEl = document.getElementById('authAlertText');
+  if (!box || !textEl) return;
+  textEl.textContent = message;
+  box.style.background = isError ? 'var(--danger-light)' : 'var(--primary-light)';
+  box.style.color = isError ? 'var(--danger)' : 'var(--primary-dark)';
+  box.classList.remove('is-hidden');
+  box.style.display = 'flex';
+}
+
+function hideAuthAlert() {
+  const box = document.getElementById('authAlertMsg');
+  if (!box) return;
+  box.classList.add('is-hidden');
+  box.style.display = 'none';
+}
+
+function switchAuthTab(mode) {
+  const loginForm = document.getElementById('adminLoginForm');
+  const signupForm = document.getElementById('adminSignupForm');
+  const tabLoginBtn = document.getElementById('tabLoginBtn');
+  const tabSignupBtn = document.getElementById('tabSignupBtn');
+  const title = document.getElementById('authModalTitle');
+  hideAuthAlert();
+
+  if (mode === 'signup') {
+    loginForm.classList.add('is-hidden');
+    loginForm.style.display = 'none';
+    signupForm.classList.remove('is-hidden');
+    signupForm.style.display = 'block';
+    tabLoginBtn?.classList.remove('active');
+    tabSignupBtn?.classList.add('active');
+    if (title) title.textContent = 'Request Admin Account';
+  } else {
+    signupForm.classList.add('is-hidden');
+    signupForm.style.display = 'none';
+    loginForm.classList.remove('is-hidden');
+    loginForm.style.display = 'block';
+    tabSignupBtn?.classList.remove('active');
+    tabLoginBtn?.classList.add('active');
+    if (title) title.textContent = 'Account Holder Login';
+  }
+}
+
+async function verifyExistingSession() {
+  if (!authSession || !authSession.token) return;
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authSession.token}` }
+    });
+    if (!res.ok) {
+      authSession = null;
+      sessionStorage.removeItem(SESSION_KEY);
+      return;
+    }
+    const data = await res.json();
+    authSession.user = data.user;
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(authSession));
+  } catch (e) {
+    // Keep current state if temporary network issue
+  }
 }
 
 async function loadSiteData() {
@@ -256,9 +334,17 @@ async function saveSiteData() {
   try {
     const response = await fetch(`${API_BASE_URL}/api/data`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(siteData)
     });
+    if (response.status === 401 || response.status === 403) {
+      alert('Session expired or unauthorized. Please log in again.');
+      authSession = null;
+      sessionStorage.removeItem(SESSION_KEY);
+      updateAuthUI();
+      renderAllSections();
+      return;
+    }
     if (!response.ok) {
       throw new Error('Failed to save to server');
     }
@@ -268,16 +354,82 @@ async function saveSiteData() {
   renderAllSections();
 }
 
-function isAdminLoggedIn() {
-  return Boolean(currentUser && currentUser.userId);
+/* ==========================================================================
+   2. DEVELOPER / SUPER ADMIN APPROVAL PANEL
+   ========================================================================== */
+async function loadAdminUsers() {
+  const listEl = document.getElementById('adminUsersList');
+  if (!listEl) return;
+  listEl.innerHTML = 'Loading accounts...';
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/admin/users`, {
+      headers: getAuthHeaders()
+    });
+    if (!res.ok) {
+      listEl.innerHTML = '<p style="color:var(--danger);">Unable to load accounts.</p>';
+      return;
+    }
+    const users = await res.json();
+    if (!users.length) {
+      listEl.innerHTML = '<p>No accounts found.</p>';
+      return;
+    }
+
+    listEl.innerHTML = users.map(u => {
+      const badge = u.role === 'super_admin'
+        ? 'Super Admin (Developer)'
+        : u.isApproved ? 'Approved Admin' : 'Pending Approval';
+
+      return `
+        <div class="admin-user-row">
+          <div>
+            <strong>${u.displayName}</strong> <span style="color:var(--muted);">(@${u.userId})</span>
+            <div style="font-size:0.82rem; color:var(--muted);">${u.email || 'No email'} • <strong>${badge}</strong></div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            ${u.role !== 'super_admin' && !u.isApproved ? `
+              <button type="button" class="btn-primary" onclick="approveAdminUser('${u._id}')">Approve</button>
+            ` : ''}
+            ${u.role === 'admin' ? `
+              <button type="button" class="btn-secondary" onclick="revokeAdminUser('${u._id}')">Revoke</button>
+            ` : ''}
+            ${u.role !== 'super_admin' ? `
+              <button type="button" class="btn-card-delete" onclick="deleteAdminUser('${u._id}')">Delete</button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    listEl.innerHTML = '<p style="color:var(--danger);">Network error loading accounts.</p>';
+  }
 }
 
-function setOverlayVisible(elementId, visible) {
-  const el = document.getElementById(elementId);
-  if (!el) return;
-  el.classList.toggle('is-hidden', !visible);
-  el.style.display = visible ? 'flex' : 'none';
-}
+window.approveAdminUser = async function (id) {
+  await fetch(`${API_BASE_URL}/api/admin/users/${id}/approve`, {
+    method: 'PATCH',
+    headers: getAuthHeaders()
+  });
+  loadAdminUsers();
+};
+
+window.revokeAdminUser = async function (id) {
+  await fetch(`${API_BASE_URL}/api/admin/users/${id}/revoke`, {
+    method: 'PATCH',
+    headers: getAuthHeaders()
+  });
+  loadAdminUsers();
+};
+
+window.deleteAdminUser = async function (id) {
+  if (!confirm('Delete this user account permanently?')) return;
+  await fetch(`${API_BASE_URL}/api/admin/users/${id}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders()
+  });
+  loadAdminUsers();
+};
 
 /* ==========================================================================
    3. GLOBAL VIEW SWITCHER & LANGUAGE ENGINE
@@ -291,21 +443,13 @@ function switchView(targetSectionId, updateHistory = true) {
   const sidebar = document.getElementById('sidebar');
 
   menuItems.forEach(link => {
-    if (link.getAttribute('data-target') === targetSectionId) {
-      link.classList.add('active');
-    } else {
-      link.classList.remove('active');
-    }
+    link.classList.toggle('active', link.getAttribute('data-target') === targetSectionId);
   });
 
   contentSections.forEach(section => {
-    if (section.id === targetSectionId) {
-      section.classList.add('active-section');
-      section.style.display = 'block';
-    } else {
-      section.classList.remove('active-section');
-      section.style.display = 'none';
-    }
+    const active = section.id === targetSectionId;
+    section.classList.toggle('active-section', active);
+    section.style.display = active ? 'block' : 'none';
   });
 
   const activeItem = document.querySelector(`.menu-item[data-target="${targetSectionId}"]`);
@@ -331,13 +475,10 @@ function applyLanguage(lang) {
   currentLang = lang;
   try {
     localStorage.setItem('preferredLang', lang);
-  } catch (e) { }
+  } catch (e) {}
 
-  const btnEn = document.getElementById('btnEn');
-  const btnNp = document.getElementById('btnNp');
-  if (btnEn) btnEn.classList.toggle('active', lang === 'en');
-  if (btnNp) btnNp.classList.toggle('active', lang === 'np');
-
+  document.getElementById('btnEn')?.classList.toggle('active', lang === 'en');
+  document.getElementById('btnNp')?.classList.toggle('active', lang === 'np');
   document.documentElement.lang = lang === 'np' ? 'ne' : 'en';
 
   document.querySelectorAll('[data-en][data-np]').forEach(el => {
@@ -354,28 +495,31 @@ function t(enText, npText) {
 
 function updateAuthUI() {
   const loggedIn = isAdminLoggedIn();
+  const superAdmin = isSuperAdmin();
   const loginBtn = document.getElementById('openLoginModalBtn');
   const loggedBar = document.getElementById('adminLoggedBar');
   const adminBanner = document.getElementById('adminBanner');
   const userDisplay = document.getElementById('loggedUserDisplay');
+  const manageAdminsBtn = document.getElementById('openAdminUsersBtn');
 
   if (loginBtn) {
     loginBtn.classList.toggle('is-hidden', loggedIn);
     loginBtn.style.display = loggedIn ? 'none' : 'inline-flex';
   }
-
   if (loggedBar) {
     loggedBar.classList.toggle('is-hidden', !loggedIn);
     loggedBar.style.display = loggedIn ? 'flex' : 'none';
   }
-
   if (adminBanner) {
     adminBanner.classList.toggle('is-hidden', !loggedIn);
     adminBanner.style.display = loggedIn ? 'flex' : 'none';
   }
-
-  if (loggedIn && currentUser && userDisplay) {
-    userDisplay.textContent = currentUser.displayName;
+  if (manageAdminsBtn) {
+    manageAdminsBtn.classList.toggle('is-hidden', !superAdmin);
+    manageAdminsBtn.style.display = superAdmin ? 'inline-flex' : 'none';
+  }
+  if (loggedIn && userDisplay) {
+    userDisplay.textContent = authSession.user.displayName;
   }
 
   document.querySelectorAll('.admin-only').forEach(el => {
@@ -385,10 +529,9 @@ function updateAuthUI() {
 }
 
 /* ==========================================================================
-   4. GLOBAL EVENT DELEGATION
+   4. GLOBAL EVENT DELEGATION & AUTH SUBMISSIONS
    ========================================================================== */
 document.addEventListener('click', (e) => {
-  // 1. Sidebar Navigation Links
   const menuLink = e.target.closest('.menu-item');
   if (menuLink && menuLink.hasAttribute('data-target')) {
     e.preventDefault();
@@ -396,24 +539,16 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // 2. Language Buttons
-  if (e.target.closest('#btnEn')) {
-    applyLanguage('en');
-    return;
-  }
-  if (e.target.closest('#btnNp')) {
-    applyLanguage('np');
-    return;
-  }
+  if (e.target.closest('#btnEn')) { applyLanguage('en'); return; }
+  if (e.target.closest('#btnNp')) { applyLanguage('np'); return; }
 
-  // 3. Sidebar Toggle Button
   if (e.target.closest('#sidebarToggle')) {
     const sidebar = document.getElementById('sidebar');
     const mainWrapper = document.getElementById('mainWrapper');
     if (sidebar) {
       if (window.innerWidth > 768) {
         sidebar.classList.toggle('collapsed');
-        if (mainWrapper) mainWrapper.classList.toggle('expanded');
+        mainWrapper?.classList.toggle('expanded');
       } else {
         sidebar.classList.toggle('mobile-show');
       }
@@ -421,67 +556,65 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // 4. Open Login Modal
   if (e.target.closest('#openLoginModalBtn')) {
-    const errBox = document.getElementById('loginErrorMsg');
-    const form = document.getElementById('adminLoginForm');
-    if (errBox) {
-      errBox.classList.add('is-hidden');
-      errBox.style.display = 'none';
-    }
-    if (form) form.reset();
-
+    document.getElementById('adminLoginForm')?.reset();
+    document.getElementById('adminSignupForm')?.reset();
     const passwordInput = document.getElementById('loginPassword');
     const eyeIcon = document.getElementById('toggleEyeIcon');
     if (passwordInput && eyeIcon) {
       passwordInput.type = 'password';
       eyeIcon.className = 'ri-eye-off-line';
     }
-
+    switchAuthTab('login');
     setOverlayVisible('loginModalOverlay', true);
     return;
   }
 
-  // 5. Close Login Modal
+  if (e.target.closest('#tabLoginBtn')) { switchAuthTab('login'); return; }
+  if (e.target.closest('#tabSignupBtn')) { switchAuthTab('signup'); return; }
+
   if (e.target.closest('#closeLoginModalBtn') || e.target.id === 'loginModalOverlay') {
     setOverlayVisible('loginModalOverlay', false);
     return;
   }
 
-  // 6. Toggle Password Visibility Button
+  if (e.target.closest('#openAdminUsersBtn')) {
+    setOverlayVisible('adminUsersOverlay', true);
+    loadAdminUsers();
+    return;
+  }
+
+  if (e.target.closest('#closeAdminUsersBtn') || e.target.id === 'adminUsersOverlay') {
+    setOverlayVisible('adminUsersOverlay', false);
+    return;
+  }
+
   const passwordToggle = e.target.closest('#togglePasswordBtn');
   if (passwordToggle) {
     const passwordInput = document.getElementById('loginPassword');
     const eyeIcon = document.getElementById('toggleEyeIcon');
     if (passwordInput && eyeIcon) {
-      if (passwordInput.type === 'password') {
-        passwordInput.type = 'text';
-        eyeIcon.className = 'ri-eye-line';
-      } else {
-        passwordInput.type = 'password';
-        eyeIcon.className = 'ri-eye-off-line';
-      }
+      const show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      eyeIcon.className = show ? 'ri-eye-line' : 'ri-eye-off-line';
     }
     return;
   }
 
-  // 7. Logout Button
   if (e.target.closest('#logoutBtn')) {
-    currentUser = null;
-    try { sessionStorage.removeItem(SESSION_KEY); } catch (err) { }
+    authSession = null;
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (err) {}
     updateAuthUI();
     renderAllSections();
     switchView('home', true);
     return;
   }
 
-  // 8. Close CRUD Modal
   if (e.target.closest('#closeCrudModalBtn') || e.target.closest('#cancelCrudBtn') || e.target.id === 'crudModalOverlay') {
     closeCrudModal();
     return;
   }
 
-  // 9. Close Lightbox Overlay
   if (e.target.closest('#closeLightboxBtn') || e.target.id === 'productMediaOverlay') {
     setOverlayVisible('productMediaOverlay', false);
     const wrapper = document.getElementById('lightboxMediaWrapper');
@@ -489,36 +622,63 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // 10. Share Button
   if (e.target.closest('#fbShareBtn')) {
     const shareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(window.location.href)}`;
     window.open(shareUrl, 'facebook-share', 'width=600,height=420');
   }
 });
 
-// Handle Login Form Submission
-document.addEventListener('submit', (e) => {
+document.addEventListener('submit', async (e) => {
   if (e.target && e.target.id === 'adminLoginForm') {
     e.preventDefault();
-    const enteredId = document.getElementById('loginUserId').value.trim();
-    const enteredPass = document.getElementById('loginPassword').value;
+    hideAuthAlert();
+    const userId = document.getElementById('loginUserId').value.trim();
+    const password = document.getElementById('loginPassword').value;
 
-    const matchedAccount = AUTHORIZED_ACCOUNTS.find(
-      acc => acc.userId === enteredId && acc.password === enteredPass
-    );
-
-    if (matchedAccount) {
-      currentUser = { userId: matchedAccount.userId, displayName: matchedAccount.displayName };
-      try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser)); } catch (err) { }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, password })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return showAuthAlert(data.error || 'Invalid Account ID or Password.', true);
+      }
+      authSession = data;
+      try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(authSession)); } catch (err) {}
       setOverlayVisible('loginModalOverlay', false);
       updateAuthUI();
       renderAllSections();
-    } else {
-      const errBox = document.getElementById('loginErrorMsg');
-      if (errBox) {
-        errBox.classList.remove('is-hidden');
-        errBox.style.display = 'flex';
+    } catch (err) {
+      showAuthAlert('Cannot reach authentication server.', true);
+    }
+  }
+
+  if (e.target && e.target.id === 'adminSignupForm') {
+    e.preventDefault();
+    hideAuthAlert();
+    const payload = {
+      displayName: document.getElementById('signupDisplayName').value.trim(),
+      userId: document.getElementById('signupUserId').value.trim(),
+      email: document.getElementById('signupEmail').value.trim(),
+      password: document.getElementById('signupPassword').value
+    };
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return showAuthAlert(data.error || 'Sign-up failed.', true);
       }
+      e.target.reset();
+      showAuthAlert(data.message || 'Account created. Pending developer approval.', false);
+    } catch (err) {
+      showAuthAlert('Cannot reach authentication server.', true);
     }
   }
 });
@@ -693,13 +853,13 @@ function renderGallery() {
       </h3>
       <div class="info-grid gallery-grid">
         ${group.items.map(item => {
-    const title = t(item.titleEn, item.titleNp);
-    const highlight = t(item.highlightEn, item.highlightNp);
-    const desc = t(item.descEn, item.descNp);
-    const safeSrc = (item.src || '').replace(/'/g, "\\'");
-    const safeCap = `${title}${highlight ? ' — ' + highlight : ''}`.replace(/'/g, "\\'");
+          const title = t(item.titleEn, item.titleNp);
+          const highlight = t(item.highlightEn, item.highlightNp);
+          const desc = t(item.descEn, item.descNp);
+          const safeSrc = (item.src || '').replace(/'/g, "\\'");
+          const safeCap = `${title}${highlight ? ' — ' + highlight : ''}`.replace(/'/g, "\\'");
 
-    return `
+          return `
             <div class="info-card gallery-card">
               ${admin ? `
                 <div class="card-admin-toolbar">
@@ -721,7 +881,7 @@ function renderGallery() {
               ${desc ? `<p class="gallery-desc-text">${desc}</p>` : ''}
             </div>
           `;
-  }).join('')}
+        }).join('')}
       </div>
     </div>
   `).join('');
@@ -1179,9 +1339,11 @@ window.openContactModal = function () {
    ========================================================================== */
 async function initAgroApp() {
   setOverlayVisible('loginModalOverlay', false);
+  setOverlayVisible('adminUsersOverlay', false);
   setOverlayVisible('crudModalOverlay', false);
   setOverlayVisible('productMediaOverlay', false);
 
+  await verifyExistingSession();
   updateAuthUI();
   await loadSiteData();
   applyLanguage(currentLang);
