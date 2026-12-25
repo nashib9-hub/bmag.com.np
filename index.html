@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
     <title>Bhimbadh Multipurpose Agro Group Pvt. Ltd.</title>
-    <link rel="stylesheet" href="./style.css?v=7">
+    <link rel="stylesheet" href="./style.css?v=8">
     <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -101,7 +101,7 @@
                 <!-- Navbar Auth Controls -->
                 <button class="auth-nav-btn login-mode" id="openLoginModalBtn">
                     <i class="ri-shield-user-line"></i>
-                    <span data-en="Login" data-np="लगइन">Login</span>
+                    <span data-en="Login / Sign Up" data-np="लगइन / साइन अप">Login / Sign Up</span>
                 </button>
 
                 <div class="admin-logged-bar is-hidden" id="adminLoggedBar" style="display: none;">
@@ -109,6 +109,10 @@
                         <i class="ri-verified-badge-fill"></i>
                         <span id="loggedUserDisplay">Admin</span>
                     </span>
+                    <button class="auth-nav-btn login-mode is-hidden" id="openAdminUsersBtn" style="display: none;">
+                        <i class="ri-user-settings-line"></i>
+                        <span>Manage Admins</span>
+                    </button>
                     <button class="auth-nav-btn logout-mode" id="logoutBtn" title="Logout and return to Home">
                         <i class="ri-logout-box-r-line"></i>
                         <span data-en="Logout" data-np="लगआउट">Logout</span>
@@ -235,26 +239,32 @@
         </div>
     </div>
 
-    <!-- ADMIN LOGIN MODAL WITH PASSWORD TOGGLE -->
+    <!-- LOGIN & SIGN-UP MODAL -->
     <div id="loginModalOverlay" class="custom-modal-overlay is-hidden" style="display: none;">
         <div class="custom-modal-card login-card">
             <div class="modal-header">
                 <div class="modal-title-group">
                     <div class="modal-icon-badge"><i class="ri-lock-password-line"></i></div>
                     <div>
-                        <h3>Account Holder Login</h3>
-                        <p>Authorized Agro Group Administrators Only</p>
+                        <h3 id="authModalTitle">Account Holder Login</h3>
+                        <p id="authModalSubtitle">Sign in or request CRUD access from developer</p>
                     </div>
                 </div>
                 <button class="modal-close-x" id="closeLoginModalBtn">×</button>
             </div>
 
-            <form id="adminLoginForm" class="modal-form">
-                <div id="loginErrorMsg" class="login-error-alert is-hidden" style="display: none;">
-                    <i class="ri-error-warning-line"></i>
-                    <span>Invalid Account ID or Password.</span>
-                </div>
+            <div class="auth-tab-bar">
+                <button type="button" class="auth-tab-btn active" id="tabLoginBtn">Login</button>
+                <button type="button" class="auth-tab-btn" id="tabSignupBtn">Sign Up</button>
+            </div>
 
+            <div id="authAlertMsg" class="login-error-alert is-hidden" style="display: none; margin: 14px 24px 0;">
+                <i class="ri-error-warning-line"></i>
+                <span id="authAlertText"></span>
+            </div>
+
+            <!-- Login Form -->
+            <form id="adminLoginForm" class="modal-form">
                 <div class="form-group">
                     <label for="loginUserId">Account User ID</label>
                     <div class="input-with-icon">
@@ -278,6 +288,46 @@
                     <i class="ri-login-circle-line"></i> Log In to Dashboard
                 </button>
             </form>
+
+            <!-- Sign-Up Form -->
+            <form id="adminSignupForm" class="modal-form is-hidden" style="display: none;">
+                <div class="form-group">
+                    <label for="signupDisplayName">Full Name / Display Name*</label>
+                    <input type="text" id="signupDisplayName" placeholder="e.g. Dijan Rana" required>
+                </div>
+                <div class="form-group">
+                    <label for="signupUserId">Desired User ID*</label>
+                    <input type="text" id="signupUserId" placeholder="e.g. dijan" required>
+                </div>
+                <div class="form-group">
+                    <label for="signupEmail">Email (optional)</label>
+                    <input type="email" id="signupEmail" placeholder="name@example.com">
+                </div>
+                <div class="form-group">
+                    <label for="signupPassword">Password (min 8 characters)*</label>
+                    <input type="password" id="signupPassword" minlength="8" required>
+                </div>
+                <button type="submit" class="btn-primary-full">
+                    <i class="ri-user-add-line"></i> Request Admin Access
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- SUPER ADMIN: USER APPROVAL MODAL -->
+    <div id="adminUsersOverlay" class="custom-modal-overlay is-hidden" style="display: none;">
+        <div class="custom-modal-card" style="max-width: 720px;">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <div class="modal-icon-badge"><i class="ri-user-settings-line"></i></div>
+                    <div>
+                        <h3>Developer Access Control</h3>
+                        <p>Approve, revoke, or remove signed-up accounts</p>
+                    </div>
+                </div>
+                <button class="modal-close-x" id="closeAdminUsersBtn">×</button>
+            </div>
+            <div class="modal-form" id="adminUsersList">Loading accounts...</div>
         </div>
     </div>
 
@@ -314,7 +364,7 @@
         <span data-en="Share" data-np="सेयर">Share</span>
     </button>
 
-    <script src="./app.js?v=7"></script>
+    <script src="./app.js?v=8"></script>
 </body>
 
 </html>
